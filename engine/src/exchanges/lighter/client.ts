@@ -868,13 +868,71 @@ export class LighterClient implements ExchangeClient {
     const accounts = response.data?.accounts;
     const account = Array.isArray(accounts) ? accounts[0] : undefined;
     const positions = account?.positions;
-    if (!Array.isArray(positions)) return [];
+    if (!Array.isArray(positions)) {
+      throw new CommandError(
+        true,
+        "lighter positions are unavailable; cannot verify residual capacity"
+      );
+    }
     return positions.map(row => {
       const record = (row ?? {}) as Record<string, unknown>;
+      const rawQuantity = record.position ?? record.amount;
+      const magnitude =
+        typeof rawQuantity === "string" && rawQuantity.trim() === ""
+          ? undefined
+          : toNumberOrUndefined(rawQuantity);
+      if (magnitude === undefined) {
+        throw new CommandError(
+          true,
+          "lighter position quantity is invalid; cannot verify residual capacity"
+        );
+      }
+      const sign = toNumberOrUndefined(record.sign);
+      if (Math.abs(magnitude) > 0 && sign === undefined) {
+        throw new CommandError(
+          true,
+          "lighter position side is invalid; cannot verify residual capacity"
+        );
+      }
+      if (Math.abs(magnitude) > 0 && sign === 0) {
+        throw new CommandError(
+          true,
+          "lighter position side is invalid; cannot verify residual capacity"
+        );
+      }
+      const quantity =
+        Math.abs(magnitude) * (sign !== undefined && sign < 0 ? -1 : 1);
+      if (quantity === 0) {
+        return {
+          symbol: String(record.symbol ?? record.market ?? ""),
+          position_qty: 0,
+          mark_price: 0,
+        };
+      }
+      const explicitMark = toNumberOrUndefined(record.mark_price);
+      const mark =
+        explicitMark ??
+        (() => {
+          const entry = toNumberOrUndefined(record.avg_entry_price);
+          const pnl = toNumberOrUndefined(record.unrealized_pnl);
+          if (entry === undefined || pnl === undefined || sign === undefined) {
+            throw new CommandError(
+              true,
+              "lighter open position cannot be priced; cannot verify residual capacity"
+            );
+          }
+          return entry + (pnl * (sign < 0 ? -1 : 1)) / Math.abs(quantity);
+        })();
+      if (!Number.isFinite(mark) || mark <= 0) {
+        throw new CommandError(
+          true,
+          "lighter open position has an invalid mark; cannot verify residual capacity"
+        );
+      }
       return {
         symbol: String(record.symbol ?? record.market ?? ""),
-        position_qty: Number(record.position ?? record.amount ?? 0),
-        mark_price: Number(record.mark_price ?? 0),
+        position_qty: quantity,
+        mark_price: mark,
       };
     });
   }
@@ -895,6 +953,7 @@ export class LighterClient implements ExchangeClient {
     return {
       total_value: Number(account.collateral ?? account.equity ?? 0),
       max_leverage: Number(account.leverage ?? 0),
+      available_value: Number(account.available_balance ?? Number.NaN),
     };
   }
 

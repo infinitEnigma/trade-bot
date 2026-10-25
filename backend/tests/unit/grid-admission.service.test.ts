@@ -114,6 +114,36 @@ describe("GridAdmissionService", () => {
     expect(result.maxOrderNotional).toBeCloseTo(102.5, 6);
   });
 
+  it("uses the account aggregate cap when no separate order cap is configured", async () => {
+    const { reader } = readerFor({ price: 100 });
+    const result = await service(reader, POLICY, {
+      defaultMaxOrderNotional: null,
+      maxOrderNotionalBySymbol: {},
+    }).admit({ ...BTC_REQUEST, accountNotionalCap: 103 }, btcEstimate());
+
+    expect(result.maxOrderNotional).toBeCloseTo(102.5, 6);
+  });
+
+  it("does not let one order exceed the aggregate account cap", async () => {
+    const { reader } = readerFor({ price: 100 });
+    await expect(
+      service(reader, POLICY, {
+        defaultMaxOrderNotional: null,
+        maxOrderNotionalBySymbol: {},
+      }).admit({ ...BTC_REQUEST, accountNotionalCap: 100 }, btcEstimate())
+    ).rejects.toMatchObject({ reason: "ORDER_NOTIONAL_CAP_EXCEEDED" });
+  });
+
+  it("rejects a configured order limit above the account aggregate cap", async () => {
+    const { reader } = readerFor({ price: 100 });
+    await expect(
+      service(reader).admit(
+        { ...BTC_REQUEST, accountNotionalCap: 100 },
+        btcEstimate()
+      )
+    ).rejects.toMatchObject({ reason: "ORDER_NOTIONAL_CAP_EXCEEDED" });
+  });
+
   it("prices the instrument by venue, environment and the persisted symbol", async () => {
     const { reader, calls } = readerFor({ price: 100 });
     await service(reader).admit(BTC_REQUEST, btcEstimate());

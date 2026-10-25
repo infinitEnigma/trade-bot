@@ -282,6 +282,234 @@ describe("BotLifecycleService", () => {
   });
 
   describe("start", () => {
+    it("treats PREPARED as an in-progress idempotent start", async () => {
+      mockQuery.mockImplementation((sql: string) => {
+        if (String(sql).startsWith("SELECT id, user_id")) {
+          return Promise.resolve({
+            rows: [
+              {
+                ...botRow,
+                status: "STARTING",
+                desired_state: "RUNNING",
+                actual_state: "PREPARED",
+              },
+            ],
+          });
+        }
+        return okResult();
+      });
+
+      await expect(service.start("bot-1", "user-1")).resolves.toMatchObject({
+        botId: "bot-1",
+        desiredState: "RUNNING",
+        actualState: "PREPARED",
+      });
+      expect(
+        mockQuery.mock.calls.some(call =>
+          String(call[0]).includes("UPDATE bot_instances")
+        )
+      ).toBe(false);
+    });
+
+    it("completes preparation, admission, authorization, then RUNNING confirmation in order", async () => {
+      const run = {
+        id: "run-1",
+        bot_id: "bot-1",
+        strategy_id: "strat-1",
+        config_version: 1,
+        config: { symbol: "ETH", gridSize: 2, gridRange: 5, orderQuantity: 1 },
+        notional_amount: "100",
+        state: "PREPARING",
+        last_error_code: null,
+        created_at: "",
+        updated_at: "",
+      };
+      let actualState = "STOPPED";
+      let runState = "STOPPED";
+      const estimate = {
+        botId: "bot-1",
+        runId: "run-1",
+        preparationVersion: 3,
+        symbol: "ETH",
+        gridSize: 2,
+        orderQuantity: 1,
+        priceUsed: 100,
+        estimatedRestingNotional: 100,
+        perOrderNotional: 50,
+      };
+      let releaseEstimate!: (value: typeof estimate) => void;
+      const estimatePromise = new Promise<typeof estimate>(resolve => {
+        releaseEstimate = resolve;
+      });
+      const preparedEvent = createBotEvent(
+        "STATE_CHANGED",
+        {
+          botId: "bot-1",
+          engineId: "engine-1",
+          engineEpoch: 1,
+          from: "STARTING",
+          to: "PREPARED",
+        },
+        "corr-start"
+      );
+      const authorizeAcceptedEvent = (correlationId: string) =>
+        createBotEvent(
+          "COMMAND_ACCEPTED",
+          {
+            botId: "bot-1",
+            engineId: "engine-1",
+            engineEpoch: 1,
+            commandType: "BOT_AUTHORIZE",
+            runId: "run-1",
+          },
+          correlationId
+        );
+      const runningEvent = createBotEvent(
+        "STATE_CHANGED",
+        {
+          botId: "bot-1",
+          engineId: "engine-1",
+          engineEpoch: 1,
+          from: "PREPARED",
+          to: "RUNNING",
+        },
+        "corr-authorize"
+      );
+      const sendCommand = jest.fn(
+        async (type: string, _payload: unknown, correlationId: string) => {
+          if (type === "BOT_START") {
+            expect(actualState).toBe("STARTING");
+            await service.handleEngineEvent(preparedEvent);
+            expect(actualState).toBe("PREPARED");
+            releaseEstimate(estimate);
+          } else if (type === "BOT_AUTHORIZE") {
+            expect(runState).toBe("AUTHORIZATION_PENDING");
+            await service.handleEngineEvent(
+              authorizeAcceptedEvent(correlationId)
+            );
+            await service.handleEngineEvent(runningEvent);
+          }
+          return {
+            success: true,
+            messageId: `message-${type}`,
+            correlationId,
+          };
+        }
+      );
+      service = createWiredService({
+        sendCommand,
+        waitForEstimate: jest.fn(() => estimatePromise),
+        cancelEstimateWait: jest.fn(),
+      } as unknown as EngineProtocolService);
+      service.setAuthorityChecker(async () => true);
+      service.setSessionCapProvider({
+        getAdmissionSnapshot: async () => ({
+          cap: Number.MAX_SAFE_INTEGER,
+          existingExposure: 0,
+        }),
+      });
+      service.setGridAdmissionService({
+        admit: jest.fn().mockResolvedValue({
+          authorizedNotional: 100,
+          price: 100,
+          resolvedInstrument: "ETH",
+          buyLevelCount: 2,
+          maxOrderNotional: 50,
+        }),
+      } as unknown as import("../../src/core/strategies/admission/grid-admission.service").GridAdmissionService);
+      mockQuery.mockImplementation(
+        async (sql: string, params: unknown[] = []) => {
+          const text = String(sql);
+          if (text.startsWith("SELECT id, user_id")) {
+            return {
+              rows: [
+                {
+                  ...botRow,
+                  status: actualState === "PREPARED" ? "STARTING" : actualState,
+                  desired_state:
+                    actualState === "STOPPED" ? "STOPPED" : "RUNNING",
+                  actual_state: actualState,
+                },
+              ],
+            };
+          }
+          if (
+            text.startsWith("SELECT exchange_account_id FROM bot_instances")
+          ) {
+            return { rows: [{ exchange_account_id: "acc-1" }] };
+          }
+          if (text.startsWith("SELECT id FROM exchange_accounts")) {
+            return { rows: [{ id: "acc-1" }] };
+          }
+          if (text.startsWith("SELECT id FROM bot_instances")) {
+            return { rows: [] };
+          }
+          if (text.includes("SUM(notional_amount)")) {
+            return { rows: [{ total: "0" }] };
+          }
+          if (
+            text.includes(
+              "SELECT exchange, environment, config FROM strategies"
+            )
+          ) {
+            return {
+              rows: [
+                {
+                  exchange: "kodiak",
+                  environment: "testnet",
+                  symbol: "ETH",
+                  config: run.config,
+                },
+              ],
+            };
+          }
+          if (text.includes("SELECT config FROM strategies")) {
+            return { rows: [{ config: run.config }] };
+          }
+          if (text.includes("FROM strategy_runs")) {
+            return { rows: [{ ...run, state: runState }] };
+          }
+          if (text.startsWith("UPDATE bot_instances")) {
+            actualState = String(params[2]);
+            return okResult();
+          }
+          if (text.includes("SET state = 'PREPARING'")) {
+            runState = "PREPARING";
+            return okResult();
+          }
+          if (text.includes("SET state = 'AUTHORIZATION_PENDING'")) {
+            runState = "AUTHORIZATION_PENDING";
+            return okResult();
+          }
+          if (
+            text.startsWith("UPDATE strategy_runs") &&
+            text.includes("SET state = $2")
+          ) {
+            runState = String(params[1]);
+            return okResult();
+          }
+          if (text.includes("FROM bot_commands")) {
+            return { rows: [{ bot_id: "bot-1", state: "PENDING" }] };
+          }
+          return okResult();
+        }
+      );
+
+      const result = await service.start("bot-1", "user-1");
+
+      expect(result).toMatchObject({
+        botId: "bot-1",
+        desiredState: "RUNNING",
+        actualState: "STARTING",
+      });
+      expect(actualState).toBe("RUNNING");
+      expect(runState).toBe("RUNNING");
+      expect(sendCommand.mock.calls.map(call => call[0])).toEqual([
+        "BOT_START",
+        "BOT_AUTHORIZE",
+      ]);
+    });
+
     it("transitions STOPPED -> STARTING, sets desired RUNNING and sends the command", async () => {
       mockStartFlow();
 
@@ -757,6 +985,39 @@ describe("BotLifecycleService", () => {
       );
       expect(updates).toHaveLength(1);
       expect(updates[0][1][2]).toBe("RUNNING");
+    });
+
+    it("persists PREPARED as actual_state while retaining legacy STARTING status", async () => {
+      const event = createBotEvent(
+        "STATE_CHANGED",
+        {
+          botId: "bot-1",
+          engineId: "engine-1",
+          engineEpoch: 1,
+          from: "STARTING",
+          to: "PREPARED",
+        },
+        "corr-prepared"
+      );
+
+      mockQuery.mockImplementation((sql: string) => {
+        if (String(sql).startsWith("SELECT id, user_id")) {
+          return Promise.resolve({
+            rows: [
+              { ...botRow, desired_state: "RUNNING", actual_state: "STARTING" },
+            ],
+          });
+        }
+        return okResult();
+      });
+
+      await service.handleEngineEvent(event);
+
+      const update = mockQuery.mock.calls.find(call =>
+        String(call[0]).includes("UPDATE bot_instances")
+      );
+      expect(update?.[1][2]).toBe("PREPARED");
+      expect(update?.[1][3]).toBe("STARTING");
     });
 
     it("keeps an incomplete emergency cleanup visible after the row is STOPPED", async () => {

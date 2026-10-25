@@ -266,7 +266,8 @@ Model note: order identity, slot state and the snapshot are **run-scoped** — o
 migrations implemented the D1–D4 sessions, the `022` strategy_id shim-drop, the
 `023`/`024` ledger fixes, the `025` journal-integrity `problems[]` + `cleanup_incomplete`
 flags, and the `026` venue-bound admission. The account-session model is now
-production (not just planned): `SESSION_CAP_LEVERAGE` and
+production (not just planned): `SESSION_CAP_LEVERAGE` for Kodiak and
+`LIGHTER_SESSION_AVAILABLE_FUNDS_PERCENT` for Lighter, plus
 `PENDING_FILL_RETRY_INTERVAL_MS` roll out per account session, with
 `reconcileSymbol()` + `requireSafeToInitialize()` as the restore guards.
 

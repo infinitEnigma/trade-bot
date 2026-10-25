@@ -4,11 +4,11 @@
  * F1 notional admission — default SessionCapProvider (residual capacity).
  *
  * Contract:
- * - snapshot = { cap, existingExposure }; cap = totalBalance × SESSION_CAP_LEVERAGE
- *   (default 10, env-overridable); existingExposure = Σ |qty × markPrice| over the
+ * - Kodiak cap = totalBalance × SESSION_CAP_LEVERAGE; Lighter cap = 50% of
+ *   fresh available_balance; existingExposure = Σ |qty × markPrice| over the
  *   account's OPEN venue positions.
  * - account-scoped: kodiak → kodiakIntegrationService.getBalance/getPositions
- *   (userId, id); lighter → getLighterBalance/getLighterPositions(userId, id) —
+ *   (userId, id); lighter → one uncached getLighterAdmissionState(userId, id) —
  *   never user-aggregate.
  * - fail-CLOSED: unsupported venue, balance reader failure, unavailable
  *   positions, non-positive balance, or an open position that cannot be priced
@@ -25,8 +25,7 @@ jest.mock(
   })
 );
 jest.mock("../../src/infrastructure/external/lighter/portfolio", () => ({
-  getLighterBalance: jest.fn(),
-  getLighterPositions: jest.fn(),
+  getLighterAdmissionState: jest.fn(),
 }));
 jest.mock(
   "../../src/infrastructure/adapters/repositories/exchange-account-repository.adapter",
@@ -38,13 +37,11 @@ jest.mock(
 );
 
 import { kodiakIntegrationService } from "../../src/infrastructure/external/kodiak-integration.service";
-import {
-  getLighterBalance,
-  getLighterPositions,
-} from "../../src/infrastructure/external/lighter/portfolio";
+import { getLighterAdmissionState } from "../../src/infrastructure/external/lighter/portfolio";
 import { exchangeAccountRepositoryAdapter } from "../../src/infrastructure/adapters/repositories/exchange-account-repository.adapter";
 import {
   createSessionCapProvider,
+  lighterSessionAvailableFundsPercent,
   sessionCapLeverage,
   sumPositionExposure,
 } from "../../src/infrastructure/external/exchange-accounts/session-cap.provider";
@@ -53,8 +50,7 @@ const getAccountWithSecret =
   exchangeAccountRepositoryAdapter.getAccountWithSecret as jest.Mock;
 const kodiakBalance = kodiakIntegrationService.getBalance as jest.Mock;
 const kodiakPositions = kodiakIntegrationService.getPositions as jest.Mock;
-const lighterBalance = getLighterBalance as jest.Mock;
-const lighterPositions = getLighterPositions as jest.Mock;
+const lighterAdmissionState = getLighterAdmissionState as jest.Mock;
 
 const kodiakAccount = { id: "acc-1", exchange: "kodiak" };
 const lighterAccount = { id: "acc-1", exchange: "lighter" };
@@ -63,12 +59,16 @@ const lighterAccount = { id: "acc-1", exchange: "lighter" };
 const flatKodiak = () =>
   kodiakPositions.mockResolvedValue({ success: true, data: [] });
 const flatLighter = () =>
-  lighterPositions.mockResolvedValue({ success: true, data: { rows: [] } });
+  lighterAdmissionState.mockResolvedValue({
+    availableFunds: 500,
+    positions: [],
+  });
 
 describe("SessionCapProvider (F1)", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     delete process.env.SESSION_CAP_LEVERAGE;
+    delete process.env.LIGHTER_SESSION_AVAILABLE_FUNDS_PERCENT;
   });
 
   it("defaults leverage to 10", () => {
@@ -119,12 +119,8 @@ describe("SessionCapProvider (F1)", () => {
     expect(kodiakPositions).toHaveBeenCalledWith("u1", "acc-1");
   });
 
-  it("lighter: cap = totalBalance × leverage, account-scoped", async () => {
+  it("lighter: cap = 50% of fresh available funds, account-scoped", async () => {
     getAccountWithSecret.mockResolvedValue(lighterAccount);
-    lighterBalance.mockResolvedValue({
-      success: true,
-      data: { totalBalance: "500" },
-    });
     flatLighter();
 
     const snapshot = await createSessionCapProvider().getAdmissionSnapshot(
@@ -132,9 +128,8 @@ describe("SessionCapProvider (F1)", () => {
       "acc-1"
     );
 
-    expect(snapshot).toEqual({ cap: 5000, existingExposure: 0 });
-    expect(lighterBalance).toHaveBeenCalledWith("u1", "acc-1");
-    expect(lighterPositions).toHaveBeenCalledWith("u1", "acc-1");
+    expect(snapshot).toEqual({ cap: 250, existingExposure: 0 });
+    expect(lighterAdmissionState).toHaveBeenCalledWith("u1", "acc-1");
   });
 
   it("kodiak: existingExposure = Σ |positionAmt × markPrice| (longs, shorts, flat)", async () => {
@@ -163,15 +158,9 @@ describe("SessionCapProvider (F1)", () => {
 
   it("lighter: existingExposure = Σ |position_qty × mark_price|", async () => {
     getAccountWithSecret.mockResolvedValue(lighterAccount);
-    lighterBalance.mockResolvedValue({
-      success: true,
-      data: { totalBalance: "500" },
-    });
-    lighterPositions.mockResolvedValue({
-      success: true,
-      data: {
-        rows: [{ symbol: "ETH", position_qty: "2", mark_price: "100" }],
-      },
+    lighterAdmissionState.mockResolvedValue({
+      availableFunds: 500,
+      positions: [{ symbol: "ETH", qty: 2, mark: 100 }],
     });
 
     const snapshot = await createSessionCapProvider().getAdmissionSnapshot(
@@ -179,7 +168,7 @@ describe("SessionCapProvider (F1)", () => {
       "acc-1"
     );
 
-    expect(snapshot).toEqual({ cap: 5000, existingExposure: 200 });
+    expect(snapshot).toEqual({ cap: 250, existingExposure: 200 });
   });
 
   it("fails closed on an unsupported venue", async () => {
@@ -219,20 +208,13 @@ describe("SessionCapProvider (F1)", () => {
     ).rejects.toThrow(/positions unavailable/);
   });
 
-  it("fails closed (503) when the lighter positions reader is down", async () => {
+  it("fails closed (503) when the fresh Lighter account read is down", async () => {
     getAccountWithSecret.mockResolvedValue(lighterAccount);
-    lighterBalance.mockResolvedValue({
-      success: true,
-      data: { totalBalance: "1000" },
-    });
-    lighterPositions.mockResolvedValue({
-      success: false,
-      error: "positions endpoint down",
-    });
+    lighterAdmissionState.mockRejectedValue(new Error("account endpoint down"));
 
     await expect(
       createSessionCapProvider().getAdmissionSnapshot("u1", "acc-1")
-    ).rejects.toThrow(/positions unavailable/);
+    ).rejects.toThrow(/account endpoint down/);
   });
 
   it("fails closed when an open position has a missing/invalid mark", async () => {
@@ -255,20 +237,23 @@ describe("SessionCapProvider (F1)", () => {
 
   it("fails closed when an open position has an unparseable quantity", async () => {
     getAccountWithSecret.mockResolvedValue(lighterAccount);
-    lighterBalance.mockResolvedValue({
-      success: true,
-      data: { totalBalance: "1000" },
-    });
-    lighterPositions.mockResolvedValue({
-      success: true,
-      data: {
-        rows: [{ symbol: "ETH", position_qty: "abc", mark_price: "100" }],
-      },
+    lighterAdmissionState.mockResolvedValue({
+      availableFunds: 1000,
+      positions: [{ symbol: "ETH", qty: Number.NaN, mark: 100 }],
     });
 
     await expect(
       createSessionCapProvider().getAdmissionSnapshot("u1", "acc-1")
     ).rejects.toThrow(/unparseable quantity/);
+  });
+
+  it("reads and validates the configured Lighter available-funds percent", () => {
+    process.env.LIGHTER_SESSION_AVAILABLE_FUNDS_PERCENT = "40";
+    expect(lighterSessionAvailableFundsPercent()).toBe(40);
+    process.env.LIGHTER_SESSION_AVAILABLE_FUNDS_PERCENT = "101";
+    expect(() => lighterSessionAvailableFundsPercent()).toThrow(
+      /greater than 0 and no more than 100/
+    );
   });
 
   it("fails closed on a non-positive balance", async () => {

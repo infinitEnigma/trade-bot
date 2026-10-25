@@ -116,6 +116,7 @@ export interface ExchangeMarketDepth {
 export interface ExchangeAccountInfo {
   total_value: number;
   max_leverage: number;
+  available_value?: number;
   max_notional?: Record<string, number>;
   [key: string]: unknown;
 }

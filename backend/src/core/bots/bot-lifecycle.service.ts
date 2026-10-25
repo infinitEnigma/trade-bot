@@ -267,20 +267,25 @@ export class BotLifecycleService {
 
   /**
    * Desired-state transition to RUNNING for an existing bot instance.
-   * Idempotent: starting an already STARTING/RUNNING bot is a no-op success.
+   * Idempotent: starting a STARTING/PREPARED/RUNNING bot is a no-op success.
    */
   async start(botId: string, userId: string): Promise<BotLifecycleResult> {
     const bot = await this.getOwnedBot(botId, userId);
 
-    // Idempotency: already starting or running with the same desired state.
+    // Idempotency: already starting, prepared, or running with the same desired state.
     if (
       bot.desired_state === "RUNNING" &&
-      (bot.actual_state === "STARTING" || bot.actual_state === "RUNNING")
+      (bot.actual_state === "STARTING" ||
+        bot.actual_state === "PREPARED" ||
+        bot.actual_state === "RUNNING")
     ) {
-      logger.info("Start requested but bot already starting/running - no-op", {
-        botId,
-        actualState: bot.actual_state,
-      });
+      logger.info(
+        "Start requested but bot already starting/prepared/running - no-op",
+        {
+          botId,
+          actualState: bot.actual_state,
+        }
+      );
       return { botId, desiredState: "RUNNING", actualState: bot.actual_state };
     }
 
@@ -307,7 +312,7 @@ export class BotLifecycleService {
     const pendingTotal = await this.repository.sumPendingRunNotionalForAccount(
       bot.exchange_account_id ?? ""
     );
-    await this.assertSessionNotionalAllowed(
+    const startAdmissionSnapshot = await this.assertSessionNotionalAllowed(
       userId,
       bot.exchange_account_id,
       pendingTotal,
@@ -386,7 +391,8 @@ export class BotLifecycleService {
             runId: run.id,
             strategyId: run.strategy_id,
           })),
-          bot.exchange_account_id ?? ""
+          bot.exchange_account_id ?? "",
+          startAdmissionSnapshot.cap
         );
       } catch (error) {
         // The preparation or admission failed. Runs that never acquired an
@@ -757,7 +763,8 @@ export class BotLifecycleService {
     botId: string,
     userId: string,
     runs: Array<{ runId: string; strategyId: string }>,
-    exchangeAccountId: string
+    exchangeAccountId: string,
+    accountNotionalCap: number
   ): Promise<void> {
     const admission = this.gridAdmission;
     if (!admission) {
@@ -900,6 +907,10 @@ export class BotLifecycleService {
                 "kodiak" | "lighter",
               environment: (context.venue.environment ?? "testnet") as
                 "testnet" | "mainnet",
+              accountNotionalCap:
+                context.venue.exchange === "lighter"
+                  ? accountNotionalCap
+                  : undefined,
             },
             estimate
           );
@@ -1034,7 +1045,7 @@ export class BotLifecycleService {
    * Attach a strategy to a live session as a new run (POST /runs).
    * Guards: ownership, session live, strategy not live elsewhere, and the F1
    * aggregate notional cap — sum(attached run notionals) + new must fit the
-   * bound account's session cap (balance × leverage). Scoped to the bot's
+   * bound account's configured aggregate notional cap. Scoped to the bot's
    * bound exchange account (never user-only) and fail-closed.
    * Returns the new run id. Engine wiring (START_STRATEGY) lands in D3;
    * until then the run is STOPPED and starts with the next session start.
@@ -1262,19 +1273,18 @@ export class BotLifecycleService {
     exchangeAccountId: string | null,
     pendingSum: number,
     incoming: number
-  ): Promise<void> {
-    const { cap, existingExposure } = await this.computeAdmission(
-      userId,
-      exchangeAccountId
-    );
+  ): Promise<AdmissionSnapshot> {
+    const snapshot = await this.computeAdmission(userId, exchangeAccountId);
+    const { cap, existingExposure } = snapshot;
     const total = existingExposure + pendingSum + incoming;
     if (total > cap) {
       const error = new Error(
-        `Session cap exceeded: venue exposure $${existingExposure} + pending runs $${pendingSum} + new $${incoming} = $${total} exceeds the account cap $${cap} (balance × leverage).`
+        `Session cap exceeded: venue exposure $${existingExposure} + pending runs $${pendingSum} + new $${incoming} = $${total} exceeds the account's configured aggregate notional cap $${cap}.`
       );
       (error as Error & { statusCode?: number }).statusCode = 409;
       throw error;
     }
+    return snapshot;
   }
 
   /**

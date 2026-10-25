@@ -497,6 +497,110 @@ interface LighterAsset {
   locked_balance?: unknown;
 }
 
+export interface LighterAdmissionState {
+  availableFunds: number;
+  positions: Array<{ qty: number; mark: number; symbol: string }>;
+}
+
+function requiredFiniteNumber(value: unknown, label: string): number {
+  const parsed =
+    typeof value === "string" && value.trim() !== ""
+      ? Number(value.trim())
+      : typeof value === "number"
+        ? value
+        : Number.NaN;
+  if (!Number.isFinite(parsed)) {
+    throw new LighterPortfolioSourceError(
+      `Lighter ${label} is missing or invalid`
+    );
+  }
+  return parsed;
+}
+
+/**
+ * Read uncached account capacity for start-time admission. Unlike the
+ * dashboard balance/position endpoints, this reads the account payload once
+ * from Lighter so available funds and positions come from the same snapshot.
+ */
+export async function getLighterAdmissionState(
+  userId: string,
+  exchangeAccountId: string
+): Promise<LighterAdmissionState> {
+  const resolved = await resolveLighterAccount(userId, exchangeAccountId);
+  if (!resolved) {
+    throw new LighterPortfolioSourceError(
+      "No verified Lighter credentials found"
+    );
+  }
+
+  const account = await fetchAccount(resolved.credentials);
+  const availableFunds = requiredFiniteNumber(
+    account.available_balance,
+    "available balance"
+  );
+  if (availableFunds <= 0) {
+    throw new LighterPortfolioSourceError(
+      "Lighter available balance is not positive"
+    );
+  }
+  if (!Array.isArray(account.positions)) {
+    throw new LighterPortfolioSourceError(
+      "Lighter account positions are unavailable"
+    );
+  }
+
+  const positions = account.positions.map((value, index) => {
+    if (!value || typeof value !== "object") {
+      throw new LighterPortfolioSourceError(
+        `Lighter position ${index} is invalid`
+      );
+    }
+    const row = value as Record<string, unknown>;
+    const magnitude = Math.abs(
+      requiredFiniteNumber(row.position, `position ${index} quantity`)
+    );
+    const symbol = String(row.symbol ?? row.market ?? "unknown");
+    if (magnitude === 0) return null;
+
+    const sign = requiredFiniteNumber(row.sign, `position ${index} side`);
+    if (sign === 0) {
+      throw new LighterPortfolioSourceError(
+        `Lighter position ${index} side is invalid`
+      );
+    }
+    const qty = sign < 0 ? -magnitude : magnitude;
+    const hasMark =
+      row.mark_price !== undefined &&
+      row.mark_price !== null &&
+      String(row.mark_price).trim() !== "";
+    const mark = hasMark
+      ? requiredFiniteNumber(row.mark_price, `position ${index} mark`)
+      : requiredFiniteNumber(
+          row.avg_entry_price,
+          `position ${index} entry price`
+        ) +
+        (requiredFiniteNumber(
+          row.unrealized_pnl,
+          `position ${index} unrealized PnL`
+        ) *
+          (sign < 0 ? -1 : 1)) /
+          magnitude;
+    if (mark <= 0) {
+      throw new LighterPortfolioSourceError(
+        `Lighter position ${index} has a non-positive mark`
+      );
+    }
+    return { qty, mark: roundMark(mark), symbol };
+  });
+
+  return {
+    availableFunds,
+    positions: positions.filter(
+      (position): position is NonNullable<typeof position> => position !== null
+    ),
+  };
+}
+
 /**
  * Lighter account balance in the `KodiakAccountInfo` shape the balance
  * widget already consumes (`totalBalance` string + `balances[]`).

@@ -42,8 +42,16 @@ export interface StrategyRunRow {
   updated_at: string;
 }
 
-/** Run states that occupy a strategy or count toward the session cap. */
-export const LIVE_RUN_STATES = ["STARTING", "RUNNING"] as const;
+/**
+ * Run states that occupy a strategy. PREPARING blocks a competing run without
+ * reserving exposure; AUTHORIZATION_PENDING is already admitted and reserved.
+ */
+export const LIVE_RUN_STATES = [
+  "PREPARING",
+  "STARTING",
+  "RUNNING",
+  "AUTHORIZATION_PENDING",
+] as const;
 
 /**
  * Run states that count toward the account's PENDING exposure — the grain the

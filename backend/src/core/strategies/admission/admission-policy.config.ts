@@ -21,8 +21,9 @@
  *   //   ETH -> 5000 USD per order
  *
  * Note this is a DIFFERENT control from the F1 account-wide exposure cap
- * (`SESSION_CAP_LEVERAGE`): configuring one does not imply the other is
- * configured or satisfied.
+ * (Kodiak `SESSION_CAP_LEVERAGE` or Lighter
+ * `LIGHTER_SESSION_AVAILABLE_FUNDS_PERCENT`): configuring one does not imply
+ * the other is configured or satisfied.
  */
 
 import {

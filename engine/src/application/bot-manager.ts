@@ -37,6 +37,7 @@ import { fetchCredentials } from "../protocol/credential-fetcher";
 import { CommandError } from "./command-error";
 import {
   assertEngineResidualCapacity,
+  lighterSessionAvailableFundsPercent,
   sessionCapLeverage,
   sessionRequestedNotional,
   sumPositionExposure,
@@ -1310,8 +1311,9 @@ export class BotManager {
 
   /**
    * One fail-closed Model A re-check per session start: live venue exposure
-   * plus the session's declared notionals must fit `total_value ×
-   * SESSION_CAP_LEVERAGE`. Uses only the session's own `ExchangeClient`
+   * plus the session's declared notionals must fit the configured venue cap.
+   * Lighter uses fresh available balance × percent; Kodiak uses
+   * `total_value × SESSION_CAP_LEVERAGE`. Uses the session's own `ExchangeClient`
    * (`getAccountInfo`/`getPositions` — both already on the interface, so no
    * venue API additions). Throws on every failure mode so the
    * {@link doStartSession} catch converts it into the existing INIT_FAILED
@@ -1325,8 +1327,8 @@ export class BotManager {
     runSpecs: ReadonlyArray<{ runId?: string; notionalAmount: number }>,
     hasDeclaredNotional: boolean
   ): Promise<void> {
-    // Resolve pure inputs first so an invalid SESSION_CAP_LEVERAGE or a
-    // malformed notional refuses before any venue round-trip.
+    // Resolve pure inputs first so malformed capacity policies refuse before
+    // any venue round-trip.
     const leverage = sessionCapLeverage();
     // Legacy payloads (no runs[]) declare no notional — treat as "no
     // declared intent" (requested 0). The exposure half still applies, so an
@@ -1364,12 +1366,25 @@ export class BotManager {
         ? Number.NaN
         : (accountInfo as { total_value?: unknown }).total_value
     );
+    const accountInfoRecord = accountInfo as {
+      available_value?: unknown;
+    };
+    const availableFunds =
+      accountInfoRecord.available_value === undefined
+        ? undefined
+        : Number(accountInfoRecord.available_value);
+    const availableFundsPercent =
+      availableFunds === undefined
+        ? undefined
+        : lighterSessionAvailableFundsPercent();
     try {
       assertEngineResidualCapacity({
         exposure,
         requested,
         totalValue,
         leverage,
+        availableFunds,
+        availableFundsPercent,
       });
     } catch (error) {
       logger.warn("Engine residual-capacity backstop refused the start", {

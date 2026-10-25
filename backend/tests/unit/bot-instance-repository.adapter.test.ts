@@ -348,7 +348,7 @@ describe("BotInstanceRepositoryAdapter", () => {
       expect(count).toBe(3);
       const [sql, params] = (query as jest.Mock).mock.calls[0];
       expect(sql).toContain(
-        "actual_state IN ('STARTING', 'RUNNING', 'STOPPING')"
+        "actual_state IN ('STARTING', 'PREPARED', 'RUNNING', 'STOPPING')"
       );
       expect(params).toEqual(["user-1", "account-1"]);
     });

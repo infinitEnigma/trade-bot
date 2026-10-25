@@ -4,7 +4,8 @@
  * Engine residual-capacity backstop — pure math, fail-closed (Model A spirit).
  *
  * The backend owns attach-time admission (`existingExposure + pending(STOPPED |
- * STARTING) + incoming ≤ balance × leverage`, see
+ * STARTING) + incoming ≤ balance × leverage` for Kodiak or available balance
+ * × percentage for Lighter, see
  * `backend/.../session-cap.provider.ts` + `bot-lifecycle.service.ts`). This
  * module is the engine's INDEPENDENT defense-in-depth re-check on the session
  * start path: even if the backend gate was bypassed, stale, or wrong, the
@@ -37,6 +38,7 @@ export const SESSION_CAP_LEVERAGE_DEFAULT = 10;
  * Keep = backend `SESSION_CAP_LEVERAGE_MAX`.
  */
 export const SESSION_CAP_LEVERAGE_MAX = 100;
+export const LIGHTER_SESSION_AVAILABLE_FUNDS_PERCENT_DEFAULT = 50;
 
 /**
  * Product leverage policy for the engine cap (env-overridable).
@@ -58,6 +60,21 @@ export function sessionCapLeverage(): number {
   if (parsed > SESSION_CAP_LEVERAGE_MAX) {
     throw new Error(
       `SESSION_CAP_LEVERAGE ${parsed} exceeds the maximum allowed ${SESSION_CAP_LEVERAGE_MAX}`
+    );
+  }
+  return parsed;
+}
+
+/** Lighter gross exposure budget as a percent of fresh available funds. */
+export function lighterSessionAvailableFundsPercent(): number {
+  const raw = process.env.LIGHTER_SESSION_AVAILABLE_FUNDS_PERCENT;
+  if (raw === undefined || raw.trim() === "") {
+    return LIGHTER_SESSION_AVAILABLE_FUNDS_PERCENT_DEFAULT;
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 100) {
+    throw new Error(
+      `Invalid LIGHTER_SESSION_AVAILABLE_FUNDS_PERCENT "${raw}": must be greater than 0 and no more than 100`
     );
   }
   return parsed;
@@ -163,6 +180,10 @@ export interface ResidualCapacityInput {
   totalValue: number;
   /** Product leverage policy (`SESSION_CAP_LEVERAGE`). */
   leverage: number;
+  /** Lighter available balance when the client can attest to it. */
+  availableFunds?: number;
+  /** Percent of available funds to permit for aggregate exposure. */
+  availableFundsPercent?: number;
 }
 
 /** Format a dollar figure for an ops-readable refusal message. */
@@ -171,7 +192,8 @@ function usd(value: number): string {
 }
 
 /**
- * The Model A spirit gate: `exposure + requested ≤ totalValue × leverage`.
+ * The Model A spirit gate: Kodiak `exposure + requested ≤ totalValue ×
+ * leverage`; Lighter `exposure + requested ≤ availableFunds × percent`.
  *
  * FAIL-CLOSED on every input: a non-finite/non-positive total value, an
  * invalid leverage, a negative/NaN exposure or requested, or a cap that
@@ -185,6 +207,8 @@ export function assertEngineResidualCapacity({
   requested,
   totalValue,
   leverage,
+  availableFunds,
+  availableFundsPercent,
 }: ResidualCapacityInput): void {
   if (!Number.isFinite(exposure) || exposure < 0) {
     throw new Error(
@@ -206,18 +230,38 @@ export function assertEngineResidualCapacity({
       `Session-cap leverage is not a positive finite number (${leverage}); cannot compute the engine session cap (fail-closed)`
     );
   }
-  const cap = totalValue * leverage;
+  let cap: number;
+  if (availableFunds !== undefined) {
+    if (!Number.isFinite(availableFunds) || availableFunds <= 0) {
+      throw new Error(
+        `Available funds are not a positive finite number (${availableFunds}); cannot compute the engine session cap (fail-closed)`
+      );
+    }
+    if (
+      !Number.isFinite(availableFundsPercent) ||
+      availableFundsPercent === undefined ||
+      availableFundsPercent <= 0 ||
+      availableFundsPercent > 100
+    ) {
+      throw new Error(
+        `Lighter available-funds percent is invalid (${availableFundsPercent}); cannot compute the engine session cap (fail-closed)`
+      );
+    }
+    cap = (availableFunds * availableFundsPercent) / 100;
+  } else {
+    cap = totalValue * leverage;
+  }
   // Belt-and-suspenders: even with a bounded leverage, an extreme total value
   // could overflow. A non-finite cap would make `total > cap` false and
   // silently disable the gate — refuse instead.
   if (!Number.isFinite(cap) || cap <= 0) {
     throw new Error(
-      `Computed engine session cap is not a positive finite number (totalValue=${totalValue}, leverage=${leverage}); fail-closed`
+      `Computed engine session cap is not a positive finite number (totalValue=${totalValue}, leverage=${leverage}, availableFunds=${availableFunds}, availableFundsPercent=${availableFundsPercent}); fail-closed`
     );
   }
   if (exposure + requested > cap) {
     throw new Error(
-      `Engine residual capacity exceeded: exposure ${usd(exposure)} + session ${usd(requested)} > cap ${usd(cap)} (total value ${usd(totalValue)} × leverage ${leverage})`
+      `Engine residual capacity exceeded: exposure ${usd(exposure)} + session ${usd(requested)} > cap ${usd(cap)}`
     );
   }
 }

@@ -53,7 +53,7 @@ export class RunNotionalCapExceededError extends Error {
     super(
       `Session cap exceeded: venue exposure $${existingExposure} + pending runs $${pendingSum} + new $${incoming} = $${
         existingExposure + pendingSum + incoming
-      } exceeds the account cap $${cap} (balance × leverage).`
+      } exceeds the account's configured aggregate notional cap $${cap}.`
     );
     this.name = "RunNotionalCapExceededError";
   }

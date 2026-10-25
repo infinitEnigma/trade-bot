@@ -162,6 +162,43 @@ describe("engine-protocol event consumer poison cap (L22/L25)", () => {
     expect(acks).toEqual(["1-0"]);
   });
 
+  it("ACKs PREPARED only after its lifecycle handler completes", async () => {
+    const { acks, ops } = makeStreamOps(1);
+    const service = makeService(ops);
+    const internals = service as unknown as ServiceInternals;
+    let finishHandler!: () => void;
+    let handlerStarted!: () => void;
+    const started = new Promise<void>(resolve => {
+      handlerStarted = resolve;
+    });
+    internals.eventHandler = () =>
+      new Promise<void>(resolve => {
+        finishHandler = resolve;
+        handlerStarted();
+      });
+
+    const processing = internals.processEventMessage(
+      "1-prepared",
+      createBotEvent(
+        "STATE_CHANGED",
+        {
+          botId: "bot-1",
+          engineId: "engine-1",
+          engineEpoch: 1,
+          from: "STARTING",
+          to: "PREPARED",
+        },
+        "corr-prepared"
+      )
+    );
+    await started;
+
+    expect(acks).toEqual([]);
+    finishHandler();
+    await processing;
+    expect(acks).toEqual(["1-prepared"]);
+  });
+
   it("leaves the event unacked while it is still under the poison threshold", async () => {
     const { acks, ops, raw } = makeStreamOps(1);
     const service = makeService(ops);

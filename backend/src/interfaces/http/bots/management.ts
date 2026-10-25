@@ -312,8 +312,8 @@ router.get(
  * POSITION VALIDATION:
  * - Account balance and leverage limits
  * - Notional admission: the aggregate run notional a session exposes is
- *   capped at `balance × leverage` for the bound account (F1). Enforced
- *   account-scoped and fail-closed at create, attach, and start. This is a
+ *   capped by the bound account's venue-specific session-cap policy (F1).
+ *   Enforced account-scoped and fail-closed at create, attach, and start. This is a
  *   notional-INTENT gate — it does not subtract open venue positions.
  *
  * CREDENTIAL SECURITY:
@@ -1135,7 +1135,7 @@ export const botSessionRunsRoutes = Router();
  * Body: { botId, strategyId, notionalAmount } → 201 { runId }.
  * Guards (service): ownership, session live, one-live-run-per-strategy, and
  * the F1 aggregate notional cap — sum(attached runs) + new must fit the bound
- * account's balance × leverage (account-scoped, fail-closed). The run starts
+ * account's configured aggregate notional cap (account-scoped, fail-closed). The run starts
  * STOPPED until D3 wires START_STRATEGY.
  */
 botSessionRunsRoutes.post(

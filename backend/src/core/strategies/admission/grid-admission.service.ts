@@ -67,6 +67,8 @@ export interface GridAdmissionRequest {
   symbol: string;
   venue: "kodiak" | "lighter";
   environment: "testnet" | "mainnet";
+  /** Fresh account-wide admission ceiling, when available. */
+  accountNotionalCap?: number;
 }
 
 /** The admission outcome. */
@@ -227,29 +229,44 @@ export class GridAdmissionService {
       );
     }
 
-    // 5. PER-ORDER — every eligible level's OWN notional against the cap.
-    for (const level of exposure.buyLevels) {
-      const verdict = this.deps.notionalPolicy.evaluateOrder(
-        request.symbol,
-        level.orderNotional
+    // 5. PER-ORDER — every eligible level's OWN notional against the stricter
+    //    of the explicit policy and the fresh account-wide ceiling.
+    if (
+      request.accountNotionalCap !== undefined &&
+      (!Number.isFinite(request.accountNotionalCap) ||
+        request.accountNotionalCap <= 0)
+    ) {
+      throw new GridAdmissionRejectedError(
+        "INVALID_ACCOUNT_NOTIONAL_CAP",
+        `Account notional cap is invalid (${request.accountNotionalCap})`
       );
-      if (verdict.allowed) continue;
-
-      if (verdict.rejection === "POLICY_NOT_CONFIGURED") {
-        throw new GridAdmissionRejectedError(
-          "POLICY_NOT_CONFIGURED",
-          `No per-order notional limit is configured for ${request.symbol} — refusing to admit a grid whose orders this control cannot judge. Configure the symbol's per-order limit before starting it.`
-        );
-      }
-      if (verdict.rejection === "INVALID_NOTIONAL") {
+    }
+    const configuredOrderLimit = this.deps.notionalPolicy.limitFor(
+      request.symbol
+    );
+    const orderLimit =
+      request.accountNotionalCap === undefined
+        ? configuredOrderLimit
+        : configuredOrderLimit === null
+          ? request.accountNotionalCap
+          : Math.min(configuredOrderLimit, request.accountNotionalCap);
+    if (orderLimit === null) {
+      throw new GridAdmissionRejectedError(
+        "POLICY_NOT_CONFIGURED",
+        `No per-order notional limit or account notional cap is configured for ${request.symbol} — refusing to admit a grid whose orders this control cannot judge.`
+      );
+    }
+    for (const level of exposure.buyLevels) {
+      if (!Number.isFinite(level.orderNotional) || level.orderNotional <= 0) {
         throw new GridAdmissionRejectedError(
           "INVALID_ORDER_NOTIONAL",
           `Order at level ${level.index} has a non-positive notional (${level.orderNotional}) — refusing to admit it`
         );
       }
+      if (level.orderNotional <= orderLimit) continue;
       throw new GridAdmissionRejectedError(
         "ORDER_NOTIONAL_CAP_EXCEEDED",
-        `Order at level ${level.index} (${level.price}) is $${level.orderNotional.toFixed(2)}, over the ${request.symbol} per-order cap of $${String(verdict.limit)}`
+        `Order at level ${level.index} (${level.price}) is $${level.orderNotional.toFixed(2)}, over the ${request.symbol} per-order cap of $${String(orderLimit)}`
       );
     }
 

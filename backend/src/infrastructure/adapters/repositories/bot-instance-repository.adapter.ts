@@ -318,7 +318,7 @@ export class BotInstanceRepositoryAdapter implements IBotInstanceRepository {
     const result = await query<{ count: string }>(
       `SELECT COUNT(*) AS count FROM bot_instances
        WHERE user_id = $1 AND exchange_account_id = $2
-         AND actual_state IN ('STARTING', 'RUNNING', 'STOPPING')`,
+        AND actual_state IN ('STARTING', 'PREPARED', 'RUNNING', 'STOPPING')`,
       [userId, accountId]
     );
     return parseInt(result.rows[0]?.count ?? "0", 10);

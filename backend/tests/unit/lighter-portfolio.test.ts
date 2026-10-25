@@ -35,6 +35,7 @@ const ACCOUNT_PAYLOAD = {
       account_index: 404,
       collateral: "9999.873308",
       total_asset_value: "9999.210358",
+      available_balance: "8000",
       assets: [
         { symbol: "ETH", balance: "3.00000000", locked_balance: "0.10000000" },
       ],
@@ -295,6 +296,50 @@ describe("lighter portfolio reader", () => {
       expect(result.success).toBe(false);
       expect(result.error).toContain("sidecar unreachable");
       expect(result.error).not.toContain("PK-NEVER-LOGGED");
+    });
+  });
+
+  describe("getLighterAdmissionState", () => {
+    it("reads fresh available funds and positions from one venue account request", async () => {
+      venueGet.mockResolvedValue({ data: ACCOUNT_PAYLOAD });
+
+      const result = await portfolio.getLighterAdmissionState(
+        "u1",
+        "acc-lighter-1"
+      );
+
+      expect(result.availableFunds).toBe(8000);
+      expect(result.positions).toEqual([
+        {
+          symbol: "ETH",
+          qty: 0.01,
+          mark: 2685.635,
+        },
+        {
+          symbol: "BTC",
+          qty: -0.02,
+          mark: 850,
+        },
+      ]);
+      expect(venueGet).toHaveBeenCalledTimes(1);
+      expect(redisGet).not.toHaveBeenCalled();
+    });
+
+    it("fails closed when Lighter omits available_balance", async () => {
+      venueGet.mockResolvedValue({
+        data: {
+          accounts: [
+            {
+              ...ACCOUNT_PAYLOAD.accounts[0],
+              available_balance: undefined,
+            },
+          ],
+        },
+      });
+
+      await expect(
+        portfolio.getLighterAdmissionState("u1", "acc-lighter-1")
+      ).rejects.toThrow(/available balance is missing or invalid/);
     });
   });
 

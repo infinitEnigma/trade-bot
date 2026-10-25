@@ -79,6 +79,7 @@ import { TradeLedgerRepositoryAdapter } from "./infrastructure/adapters/reposito
 import { EngineRegistryRepositoryAdapter } from "./infrastructure/adapters/repositories/engine-registry-repository.adapter";
 import { venueSymbolCatalog } from "./infrastructure/external/venue-symbols";
 import { createSessionCapProvider } from "./infrastructure/external/exchange-accounts/session-cap.provider";
+import { createGridAdmissionService } from "./infrastructure/external/admission/grid-admission.factory";
 import { commandTimeoutSweeper } from "./core/bots/command-timeout.sweeper";
 import { engineRegistryService } from "./core/bots/engine-registry.service";
 import { tradeLedgerService } from "./core/strategies/trade-ledger.service";
@@ -572,9 +573,14 @@ export const startServer = async (): Promise<typeof httpServer> => {
       );
       // F1 notional admission: wire the account-scoped, fail-closed admission
       // snapshot provider so create / attach / start bound residual capacity —
-      // `existingExposure + pendingRunNotional + incoming ≤ balance × leverage`.
+      // `existingExposure + pendingRunNotional + incoming ≤ account cap`.
       // Unwired → the gate fails closed (503), never admits an unbounded notional.
       botLifecycleService.setSessionCapProvider(createSessionCapProvider());
+      // Two-phase admission is mandatory for prepared grids. Keep this wired
+      // before the engine event consumer starts so estimate waiters exist
+      // before BOT_START can be published.
+      botLifecycleService.setGridAdmissionService(createGridAdmissionService());
+      logger.info("Two-phase grid admission service wired");
       // Wire the engine-protocol Redis ports (concrete adapters live in
       // infrastructure; core only sees the ports). A dedicated connection
       // manager + bound stream ops preserve the prior behavior. Must run

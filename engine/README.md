@@ -150,15 +150,18 @@ ENGINE_ID=my-engine-1  # Optional: persistent engine identifier
 ENGINE_STATE_FILE=./.engine-state.json
 
 # Residual-capacity backstop (session notional cap)
-# cap = venue account total_value × leverage; default 10, max 100.
-# Keep in sync with the backend's F1 admission gate (same env, same meaning).
+# Kodiak: total_value × leverage (default 10, max 100).
+# Lighter: available_balance × LIGHTER_SESSION_AVAILABLE_FUNDS_PERCENT.
 SESSION_CAP_LEVERAGE=10
+LIGHTER_SESSION_AVAILABLE_FUNDS_PERCENT=50
 ```
 
 The engine enforces a **fail-closed residual-capacity backstop** at session
-start: `Σ live position notional + Σ run notionalAmount ≤ total_value ×
-SESSION_CAP_LEVERAGE`, computed from live venue reads through the session's
-own exchange client (`getAccountInfo`/`getPositions`). It is defense in depth
+start: live position notional + requested run notionals must fit the venue's
+configured aggregate cap. Kodiak uses `total_value × SESSION_CAP_LEVERAGE`;
+Lighter uses fresh `available_balance × LIGHTER_SESSION_AVAILABLE_FUNDS_PERCENT`.
+The cap is computed from live venue reads through the session's own exchange
+client (`getAccountInfo`/`getPositions`). It is defense in depth
 behind the backend's Model A admission gate — if the backend was bypassed,
 stale, or wrong, the engine still refuses to arm runs on an account with no
 residual capacity. A breach, an unreadable venue account/positions, an

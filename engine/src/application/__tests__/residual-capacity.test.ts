@@ -10,6 +10,8 @@
 
 import {
   assertEngineResidualCapacity,
+  lighterSessionAvailableFundsPercent,
+  LIGHTER_SESSION_AVAILABLE_FUNDS_PERCENT_DEFAULT,
   SESSION_CAP_LEVERAGE_DEFAULT,
   SESSION_CAP_LEVERAGE_MAX,
   sessionCapLeverage,
@@ -19,10 +21,18 @@ import {
 
 describe("sessionCapLeverage", () => {
   const original = process.env.SESSION_CAP_LEVERAGE;
+  const originalLighterPercent =
+    process.env.LIGHTER_SESSION_AVAILABLE_FUNDS_PERCENT;
 
   afterEach(() => {
     if (original === undefined) delete process.env.SESSION_CAP_LEVERAGE;
     else process.env.SESSION_CAP_LEVERAGE = original;
+    if (originalLighterPercent === undefined) {
+      delete process.env.LIGHTER_SESSION_AVAILABLE_FUNDS_PERCENT;
+    } else {
+      process.env.LIGHTER_SESSION_AVAILABLE_FUNDS_PERCENT =
+        originalLighterPercent;
+    }
   });
 
   it("defaults to the product policy (10) when unset or empty", () => {
@@ -46,6 +56,24 @@ describe("sessionCapLeverage", () => {
 
   it("keeps the max leverage bound aligned with the backend", () => {
     expect(SESSION_CAP_LEVERAGE_MAX).toBe(100);
+  });
+
+  it("defaults Lighter capacity to 50% of available funds", () => {
+    delete process.env.LIGHTER_SESSION_AVAILABLE_FUNDS_PERCENT;
+    expect(lighterSessionAvailableFundsPercent()).toBe(
+      LIGHTER_SESSION_AVAILABLE_FUNDS_PERCENT_DEFAULT
+    );
+  });
+
+  it("validates the configured Lighter available-funds percentage", () => {
+    process.env.LIGHTER_SESSION_AVAILABLE_FUNDS_PERCENT = "40";
+    expect(lighterSessionAvailableFundsPercent()).toBe(40);
+    for (const invalid of ["0", "-1", "101", "abc", "1e999"]) {
+      process.env.LIGHTER_SESSION_AVAILABLE_FUNDS_PERCENT = invalid;
+      expect(() => lighterSessionAvailableFundsPercent()).toThrow(
+        /LIGHTER_SESSION_AVAILABLE_FUNDS_PERCENT/
+      );
+    }
   });
 });
 
@@ -154,6 +182,41 @@ describe("assertEngineResidualCapacity", () => {
     expect(() =>
       assertEngineResidualCapacity({ ...within, exposure: 500, requested: 500 })
     ).not.toThrow();
+  });
+
+  it("uses 50% of current available funds for Lighter aggregate capacity", () => {
+    expect(() =>
+      assertEngineResidualCapacity({
+        exposure: 2000,
+        requested: 3000,
+        totalValue: 10000,
+        leverage: 10,
+        availableFunds: 10000,
+        availableFundsPercent: 50,
+      })
+    ).not.toThrow();
+    expect(() =>
+      assertEngineResidualCapacity({
+        exposure: 2000,
+        requested: 3000.01,
+        totalValue: 10000,
+        leverage: 10,
+        availableFunds: 10000,
+        availableFundsPercent: 50,
+      })
+    ).toThrow(/cap \$5000\.00/);
+  });
+
+  it("rejects missing or invalid Lighter available-funds capacity", () => {
+    for (const availableFunds of [0, -1, Number.NaN]) {
+      expect(() =>
+        assertEngineResidualCapacity({
+          ...within,
+          availableFunds,
+          availableFundsPercent: 50,
+        })
+      ).toThrow(/Available funds/);
+    }
   });
 
   it("refuses (>) with an ops-readable message carrying the three numbers", () => {

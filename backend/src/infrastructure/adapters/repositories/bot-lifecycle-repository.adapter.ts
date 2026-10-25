@@ -30,6 +30,7 @@ import {
   LifecycleEventInput,
   LifecycleEventRow,
   PersistTransitionInput,
+  STATUS_BY_ACTUAL,
   StrategyRunRow,
   TrackedCommandRow,
 } from "../../../core/bots/lifecycle/types";
@@ -89,7 +90,7 @@ export class BotLifecycleRepositoryAdapter implements ILifecycleRepository {
         botId,
         input.desiredState,
         input.actualState,
-        input.actualState === "UNKNOWN" ? "ERROR" : input.actualState,
+        STATUS_BY_ACTUAL[input.actualState],
         input.engineId ?? null,
         new Date(),
         input.startedAt ?? null,
@@ -159,7 +160,7 @@ export class BotLifecycleRepositoryAdapter implements ILifecycleRepository {
         botId,
         input.desiredState,
         input.actualState,
-        input.actualState === "UNKNOWN" ? "ERROR" : input.actualState,
+        STATUS_BY_ACTUAL[input.actualState],
         input.engineId ?? null,
         new Date(),
         input.startedAt ?? null,
@@ -235,7 +236,7 @@ export class BotLifecycleRepositoryAdapter implements ILifecycleRepository {
       botId,
       input.desiredState,
       input.actualState,
-      input.actualState === "UNKNOWN" ? "ERROR" : input.actualState,
+      STATUS_BY_ACTUAL[input.actualState],
       input.engineId ?? null,
       now,
       input.startedAt ?? null,
@@ -664,7 +665,7 @@ export class BotLifecycleRepositoryAdapter implements ILifecycleRepository {
               state, last_error_code, created_at, updated_at
          FROM strategy_runs
         WHERE strategy_id = $1
-          AND state IN ('STARTING', 'RUNNING')
+           AND state IN ('PREPARING', 'STARTING', 'RUNNING', 'AUTHORIZATION_PENDING')
         ORDER BY created_at DESC
         LIMIT 1`,
       [strategyId]
@@ -682,8 +683,8 @@ export class BotLifecycleRepositoryAdapter implements ILifecycleRepository {
       `SELECT id FROM bot_instances
         WHERE exchange_account_id = $1
           AND (
-            actual_state IN ('STARTING', 'RUNNING')
-            OR (desired_state = 'RUNNING' AND actual_state IN ('UNKNOWN', 'ERROR'))
+              actual_state IN ('STARTING', 'PREPARED', 'RUNNING')
+              OR (desired_state = 'RUNNING' AND actual_state IN ('UNKNOWN', 'ERROR'))
           )
         LIMIT 1`,
       [exchangeAccountId]
@@ -837,7 +838,8 @@ export class BotLifecycleRepositoryAdapter implements ILifecycleRepository {
     const client = clientOf(tx);
     const runs = await client.query<{ id: string; state: string }>(
       `SELECT id, state FROM strategy_runs
-        WHERE strategy_id = $1 AND state IN ('STARTING', 'RUNNING', 'STOPPING')`,
+        WHERE strategy_id = $1
+          AND state IN ('PREPARING', 'STARTING', 'RUNNING', 'STOPPING', 'AUTHORIZATION_PENDING')`,
       [strategyId]
     );
     if (runs.rows.length > 0) {
@@ -850,7 +852,7 @@ export class BotLifecycleRepositoryAdapter implements ILifecycleRepository {
       `SELECT DISTINCT b.id, b.actual_state
          FROM bot_instances b JOIN strategy_runs r ON r.bot_id = b.id
         WHERE r.strategy_id = $1
-          AND b.actual_state IN ('STARTING', 'RUNNING', 'STOPPING', 'UNKNOWN', 'ERROR')`,
+          AND b.actual_state IN ('STARTING', 'PREPARED', 'RUNNING', 'STOPPING', 'UNKNOWN', 'ERROR')`,
       [strategyId]
     );
     if (sessions.rows.length > 0) {
@@ -980,7 +982,7 @@ export class BotLifecycleRepositoryAdapter implements ILifecycleRepository {
               state, last_error_code, created_at, updated_at
          FROM strategy_runs
         WHERE strategy_id = $1
-          AND state IN ('STARTING', 'RUNNING')
+          AND state IN ('PREPARING', 'STARTING', 'RUNNING', 'AUTHORIZATION_PENDING')
         ORDER BY created_at DESC
         LIMIT 1`,
       [strategyId]
@@ -1001,7 +1003,7 @@ export class BotLifecycleRepositoryAdapter implements ILifecycleRepository {
       `SELECT id FROM bot_instances
         WHERE exchange_account_id = $1
           AND (
-            actual_state IN ('STARTING', 'RUNNING')
+            actual_state IN ('STARTING', 'PREPARED', 'RUNNING')
             OR (desired_state = 'RUNNING' AND actual_state IN ('UNKNOWN', 'ERROR'))
           )
         ORDER BY created_at DESC
@@ -1228,7 +1230,7 @@ export class BotLifecycleRepositoryAdapter implements ILifecycleRepository {
       `SELECT ${BotLifecycleRepositoryAdapter.BOT_COLUMNS}
              FROM bot_instances
              WHERE desired_state = 'STOPPED'
-               AND actual_state IN ('STARTING', 'RUNNING', 'STOPPING')`
+               AND actual_state IN ('STARTING', 'PREPARED', 'RUNNING', 'STOPPING')`
     );
     return result.rows;
   }
@@ -1242,7 +1244,7 @@ export class BotLifecycleRepositoryAdapter implements ILifecycleRepository {
     const result = await query<BotRow>(
       `SELECT b.id, b.user_id, b.status, b.desired_state, b.actual_state, b.engine_id, b.exchange_account_id
              FROM bot_instances b
-             WHERE b.actual_state IN ('STARTING', 'STOPPING')
+             WHERE b.actual_state IN ('STARTING', 'PREPARED', 'STOPPING')
                AND b.state_changed_at < NOW() - make_interval(secs => $1)
                AND NOT EXISTS (
                    SELECT 1 FROM bot_commands c
