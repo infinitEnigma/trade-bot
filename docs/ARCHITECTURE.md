@@ -271,6 +271,14 @@ production (not just planned): `SESSION_CAP_LEVERAGE` for Kodiak and
 `PENDING_FILL_RETRY_INTERVAL_MS` roll out per account session, with
 `reconcileSymbol()` + `requireSafeToInitialize()` as the restore guards.
 
+Grid admission prices Lighter runs from an uncached `orderBookDetails`
+`mark_price` read, matching the engine's start-time ticker source. Do not use
+the chart candle close for admission: Lighter testnet can serve candle values
+that lag or disagree with its mark price. The mark endpoint has no quote
+timestamp, so admission freshness is bounded from the direct read time and
+the venue client's request timeout; venue-side quote age cannot be independently
+verified from that response.
+
 ---
 
 ## 6. Data ownership
