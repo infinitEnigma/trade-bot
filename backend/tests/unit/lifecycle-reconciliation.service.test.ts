@@ -71,12 +71,12 @@ function mockQueryRouting(opts: {
     const text = String(sql);
     if (
       text.includes("desired_state = 'STOPPED'") &&
-      text.includes("actual_state IN ('STARTING', 'RUNNING', 'STOPPING')")
+      text.includes("actual_state IN ('STARTING', 'PREPARED', 'RUNNING', 'STOPPING')")
     ) {
       return Promise.resolve({ rows: opts.drift });
     }
     if (
-      text.includes("actual_state IN ('STARTING', 'STOPPING')") &&
+      text.includes("actual_state IN ('STARTING', 'PREPARED', 'STOPPING')") &&
       text.includes("NOT EXISTS")
     ) {
       return Promise.resolve({ rows: opts.stuck });
