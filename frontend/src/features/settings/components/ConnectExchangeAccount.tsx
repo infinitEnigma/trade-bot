@@ -138,7 +138,7 @@ export const ConnectExchangeAccount: React.FC<ConnectExchangeAccountProps> = ({
     if (Number(form.apiKeyIndex) > LIGHTER_MAX_API_KEY_INDEX)
       return `API key index must be ${LIGHTER_MAX_API_KEY_INDEX} or lower`;
     if (!isLighterPrivateKeyShape(form.privateKey))
-      return "Private key must be 80 hex characters (40 bytes)";
+      return "Private key must be 64 hex characters (32 bytes)";
     return "";
   };
 
@@ -373,7 +373,7 @@ export const ConnectExchangeAccount: React.FC<ConnectExchangeAccountProps> = ({
                   value={form.privateKey}
                   onChange={event => update("privateKey")(event.target.value)}
                   className="input w-full pr-10 font-mono"
-                  placeholder="80 hex characters (40 bytes)"
+                  placeholder="64 hex characters (32 bytes)"
                   disabled={connectMutation.isPending}
                 />
                 {secretToggle}

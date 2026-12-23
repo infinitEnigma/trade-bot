@@ -89,7 +89,7 @@ from signer import SignerService
 CREDS = {
     "account_index": 7,
     "api_key_index": 2,
-    "private_key": "0x" + "a" * 32,
+    "private_key": "0x" + "a" * 64,
     "env": "testnet",
 }
 
@@ -251,7 +251,7 @@ def test_changed_key_replaces_the_client_for_the_same_slot():
     slot = list(service._clients)  # noqa: SLF001 - cache is the unit under test
     closes_before = len([c for c in _calls if c.get("op") == "close"])
 
-    rotated = {**CREDS, "private_key": "0x" + "b" * 32, "deadline_seconds": 300}
+    rotated = {**CREDS, "private_key": "0x" + "b" * 64, "deadline_seconds": 300}
     asyncio.run(service.auth_token(rotated))
 
     assert len(service._clients) == 1  # one client per slot, not per key

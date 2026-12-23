@@ -30,7 +30,7 @@ async def _await_maybe(value: Any) -> Any:
 
 
 _MAINNET_URL = "https://mainnet.zklighter.elliot.ai"
-_TESTNET_URL = "https://testnet.zklighter.elliot.ai"
+_TESTNET_URL = "https://api.testnet.lighter.xyz"
 _CHAIN_IDS = {"mainnet": 304, "testnet": 300}
 
 

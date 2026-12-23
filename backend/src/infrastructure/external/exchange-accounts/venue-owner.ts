@@ -52,7 +52,7 @@ function lighterUrlFor(environment: string, override?: string): string {
   if (override) return override.replace(/\/$/, "");
   return environment === "mainnet"
     ? "https://mainnet.zklighter.elliot.ai"
-    : "https://testnet.zklighter.elliot.ai";
+    : "https://api.testnet.lighter.xyz"; /**"https://testnet.zklighter.elliot.ai";*/
 }
 
 function kodiakUrlFor(override?: string): string {

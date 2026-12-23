@@ -6,7 +6,7 @@
  * Kodiak rules are asserted verbatim (they were inherited from the retired
  * `kodiak-connection.service.ts`, so behaviour must not drift). Lighter rules
  * live-verified on testnet: the signer sidecar rejects `account_index < 1` and
- * `api_key_index > 254`, and the native signer requires a 40-byte (80 hex char)
+ * `api_key_index > 254`, and the native signer requires a 32-byte (64 hex char)
  * private key — "invalid private key length. expected: 40 got: 32" for the
  * 32-byte form.
  */
@@ -32,7 +32,7 @@ const LIGHTER = {
   environment: "testnet" as const,
   accountIndex: 404,
   apiKeyIndex: 4,
-  privateKey: "a".repeat(80),
+  privateKey: "a".repeat(64),
 };
 
 describe("kodiakCredentialAdapter", () => {
@@ -68,16 +68,29 @@ describe("kodiakCredentialAdapter", () => {
 });
 
 describe("lighterCredentialAdapter", () => {
-  it("accepts indices and an 80-hex key, with or without 0x", () => {
+  it("accepts indices and a 64-hex key (ECDSA), with or without 0x", () => {
     expect(lighterCredentialAdapter.validate(LIGHTER)).toEqual({ valid: true });
     expect(
       lighterCredentialAdapter.validate({
         ...LIGHTER,
-        privateKey: `0x${"b".repeat(80)}`,
+        privateKey: `0x${"b".repeat(64)}`,
       })
     ).toEqual({ valid: true });
-    expect(isValidLighterPrivateKey("a".repeat(80))).toBe(true);
-    expect(isValidLighterPrivateKey(`0x${"A".repeat(80)}`)).toBe(true);
+    expect(isValidLighterPrivateKey("a".repeat(64))).toBe(true);
+    expect(isValidLighterPrivateKey(`0x${"A".repeat(64)}`)).toBe(true);
+    // 80-hex (legacy Schnorr) is now rejected
+    expect(
+      lighterCredentialAdapter.validate({
+        ...LIGHTER,
+        privateKey: `0x${"b".repeat(80)}`,
+      }).valid
+    ).toBe(false);
+    expect(
+      lighterCredentialAdapter.validate({
+        ...LIGHTER,
+        privateKey: "a".repeat(80),
+      }).valid
+    ).toBe(false);
   });
 
   it("uses the account index as the ref", () => {
@@ -108,21 +121,40 @@ describe("lighterCredentialAdapter", () => {
     ).toBe("Invalid API key index");
   });
 
-  it("rejects a key that is not 40 bytes, explaining the rule", () => {
-    const result = lighterCredentialAdapter.validate({
+  it("rejects a key that is not 32 bytes (64 hex), explaining the rule", () => {
+    // 80-hex (Schnorr, legacy) is no longer valid — only 64-hex ECDSA accepted
+    const result80 = lighterCredentialAdapter.validate({
+      ...LIGHTER,
+      privateKey: "a".repeat(80),
+    });
+    expect(result80.valid).toBe(false);
+    expect(result80.error).toBe(
+      "Invalid private key: expected 64 hex characters (32 bytes)"
+    );
+    // 64-hex (correct ECDSA length) is now accepted
+    const result64 = lighterCredentialAdapter.validate({
       ...LIGHTER,
       privateKey: "a".repeat(64),
     });
-    expect(result.valid).toBe(false);
-    expect(result.error).toBe(
-      "Invalid private key: expected 80 hex characters (40 bytes)"
+    expect(result64.valid).toBe(true);
+    // 32-hex (too short) is also rejected
+    const result32 = lighterCredentialAdapter.validate({
+      ...LIGHTER,
+      privateKey: "a".repeat(32),
+    });
+    expect(result32.valid).toBe(false);
+    expect(result32.error).toBe(
+      "Invalid private key: expected 64 hex characters (32 bytes)"
     );
-    expect(
-      lighterCredentialAdapter.validate({
-        ...LIGHTER,
-        privateKey: "zz".repeat(40),
-      }).valid
-    ).toBe(false);
+    // 16-hex (way too short) is also rejected
+    const result16 = lighterCredentialAdapter.validate({
+      ...LIGHTER,
+      privateKey: "a".repeat(16),
+    });
+    expect(result16.valid).toBe(false);
+    expect(result16.error).toBe(
+      "Invalid private key: expected 64 hex characters (32 bytes)"
+    );
   });
 
   it("rejects another venue's request shape", () => {

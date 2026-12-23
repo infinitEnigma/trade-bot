@@ -28,7 +28,8 @@ import { integrationLogger } from "../../../core/logging";
 
 /** Venue REST defaults, mirroring the engine's `lighterBaseUrl`. */
 export const LIGHTER_MAINNET_URL = "https://mainnet.zklighter.elliot.ai";
-export const LIGHTER_TESTNET_URL = "https://testnet.zklighter.elliot.ai";
+export const LIGHTER_TESTNET_URL =
+  "https://api.testnet.lighter.xyz"; /**"https://testnet.zklighter.elliot.ai";*/
 
 /** Live checks are a user-facing action; keep the bound short. */
 export const DEFAULT_LIGHTER_VERIFY_TIMEOUT_MS = 5000;

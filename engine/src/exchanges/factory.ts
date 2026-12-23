@@ -24,7 +24,7 @@ import {
 function lighterBaseUrl(environment: string): string {
   return environment === "mainnet"
     ? "https://mainnet.zklighter.elliot.ai"
-    : "https://testnet.zklighter.elliot.ai";
+    : "https://api.testnet.lighter.xyz"; /**"https://testnet.zklighter.elliot.ai";*/
 }
 
 /**

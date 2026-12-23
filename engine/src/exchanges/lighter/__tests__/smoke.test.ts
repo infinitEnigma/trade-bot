@@ -43,7 +43,7 @@ function smokeConfig() {
   const baseUrl =
     environment === "mainnet"
       ? "https://mainnet.zklighter.elliot.ai"
-      : "https://testnet.zklighter.elliot.ai";
+      : "https://api.testnet.lighter.xyz"; /**"https://testnet.zklighter.elliot.ai";*/
   return {
     baseUrl,
     environment: environment as "testnet" | "mainnet",

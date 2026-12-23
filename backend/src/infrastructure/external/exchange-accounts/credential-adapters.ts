@@ -87,14 +87,14 @@ export const kodiakCredentialAdapter: ExchangeCredentialAdapter = {
  * Bounds mirror the signer sidecar's pydantic contract (`account_index >= 1`,
  * `api_key_index <= 254`) so a bad index fails here with a clear message
  * instead of as an opaque 422 from the sidecar, and the key length is the native
- * signer's own rule (40 bytes = 80 hex chars, optional `0x`): verified live on
- * testnet, a 32-byte key is refused with "invalid private key length.
- * expected: 40 got: 32".
+ * signer's own rule (32 bytes = 64 hex chars, optional `0x`): verified live on
+ * testnet with ECDSA keys (new default). Schnorr (legacy) keys are 40 bytes / 80 hex
+ * and are no longer issued; validation accepts the current default ECDSA length only.
  */
 export const LIGHTER_MAX_API_KEY_INDEX = 254;
 
 export function isValidLighterPrivateKey(privateKey: string): boolean {
-  return /^(0x)?[0-9a-fA-F]{80}$/.test(privateKey.trim());
+  return /^(0x)?[0-9a-fA-F]{64}$/.test(privateKey.trim());
 }
 
 export const lighterCredentialAdapter: ExchangeCredentialAdapter = {
@@ -116,7 +116,7 @@ export const lighterCredentialAdapter: ExchangeCredentialAdapter = {
     if (!isValidLighterPrivateKey(request.privateKey ?? "")) {
       return {
         valid: false,
-        error: "Invalid private key: expected 80 hex characters (40 bytes)",
+        error: "Invalid private key: expected 64 hex characters (32 bytes)",
       };
     }
     return { valid: true };

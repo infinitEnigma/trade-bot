@@ -11,7 +11,7 @@ import os
 from dataclasses import dataclass
 
 MAINNET_URL = "https://mainnet.zklighter.elliot.ai"
-TESTNET_URL = "https://testnet.zklighter.elliot.ai"
+TESTNET_URL = "https://api.testnet.lighter.xyz"
 CHAIN_ID_MAINNET = 304
 CHAIN_ID_TESTNET = 300
 WS_SUFFIX = "/stream"

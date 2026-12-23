@@ -65,8 +65,8 @@ export interface AccountMutationResponse {
   error?: string;
 }
 
-/** Lighter keys are 40 bytes = 80 hex characters, `0x` prefix optional. */
-export const LIGHTER_PRIVATE_KEY_LENGTH = 80;
+/** Lighter keys are 32 bytes = 64 hex characters, `0x` prefix optional (ECDSA). */
+export const LIGHTER_PRIVATE_KEY_LENGTH = 64;
 
 /** Mirrors the backend/sidecar bound (C2). */
 export const LIGHTER_MAX_API_KEY_INDEX = 254;
