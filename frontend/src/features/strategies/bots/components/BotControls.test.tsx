@@ -3,7 +3,8 @@ import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useAuthStore } from "../../../auth/hooks/useAuth";
 import { UserLevel, StrategyType } from "../../../../shared/types";
-import { tradingApi } from "../../../../infrastructure/api";
+import { marketApi, tradingApi } from "../../../../infrastructure/api";
+import { accountsApi } from "../../../../infrastructure/api/accounts";
 import { useBotState } from "../../../bots/hooks/useBotLifecycle";
 import { BotInstance } from "../../../strategies/types/strategies.types";
 import { BotControls } from "./BotControls";
@@ -46,6 +47,9 @@ vi.mock("../../../../infrastructure/api", () => ({
   marketApi: {
     getPositions: vi.fn(),
     getOpenOrders: vi.fn(),
+    getAdmissionPreflight: vi.fn(),
+    getTvHistory: vi.fn(),
+    getVenueSymbols: vi.fn(),
   },
 }));
 
@@ -115,6 +119,84 @@ const renderWithClient = (ui: React.ReactElement) => {
 describe("BotControls access gating", () => {
   beforeEach(() => {
     setUser(null);
+  });
+
+  describe("BotControls grid exposure preflight", () => {
+    it("shows the current account budget and maximum order size", async () => {
+      setUser({
+        id: "u1",
+        email: "v@example.com",
+        username: "verified",
+        userLevel: UserLevel.VERIFIED,
+        roles: [],
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      vi.mocked(accountsApi.listAccounts).mockResolvedValue({
+        success: true,
+        data: {
+          accounts: [
+            {
+              id: "acct-1",
+              userId: "u1",
+              exchange: "lighter",
+              environment: "testnet",
+              accountRef: "3119",
+              status: "ACTIVE",
+              createdAt: "2026-01-01T00:00:00.000Z",
+              updatedAt: "2026-01-01T00:00:00.000Z",
+            },
+          ],
+        },
+      });
+      vi.mocked(marketApi.getAdmissionPreflight).mockResolvedValue({
+        success: true,
+        data: {
+          availableFunds: 10000,
+          cap: 5000,
+          existingExposure: 0,
+          pendingNotional: 0,
+          remainingBudget: 5000,
+        },
+      });
+      vi.mocked(marketApi.getTvHistory).mockResolvedValue({
+        success: true,
+        stale: false,
+        freshness: { isStale: false, dataSource: "test" },
+        data: {
+          t: [Math.floor(Date.now() / 1000)],
+          c: [1525.08],
+        },
+      });
+      vi.mocked(marketApi.getVenueSymbols).mockResolvedValue({
+        success: true,
+        data: { available: true, symbols: ["ETH"] },
+      });
+
+      renderWithClient(
+        <BotControls
+          strategyId="strategy-1"
+          strategySymbol="ETH"
+          strategyExchange="lighter"
+          strategyEnvironment="testnet"
+          strategyGridConfig={{
+            gridSize: 10,
+            gridRange: 5,
+            orderQuantity: 1,
+          }}
+          onStatusChange={() => {}}
+        />
+      );
+
+      expect(
+        await screen.findByText("Strategy exposure preflight")
+      ).toBeVisible();
+      expect(screen.getByText("Maximum order size")).toBeVisible();
+      expect(screen.getByText(/0\.539/)).toBeVisible();
+      expect(
+        screen.getByText(/exceeds the current account budget/)
+      ).toBeVisible();
+    });
   });
 
   it("renders the start flow for a VERIFIED user without QUALIFIED_ALPHA", async () => {

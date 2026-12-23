@@ -15,7 +15,7 @@
  * @format
  */
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { UserLevel } from "../../../../shared/types";
 import {
@@ -46,6 +46,8 @@ import {
 import { useStrategyPerformance } from "../../hooks/useStrategyPerformance";
 import { CleanupIncompleteBanner } from "./CleanupIncompleteBanner";
 import { BotInstance } from "../../../strategies/types/strategies.types";
+import { computeGridExposure } from "@trade-bot/shared";
+import { extractFreshGridReferencePrice } from "../../utils/gridExposureEstimate";
 
 interface BotControlsProps {
   strategyId: string;
@@ -63,6 +65,12 @@ interface BotControlsProps {
   strategyExchange?: "kodiak" | "lighter" | null;
   /** Paired with strategyExchange (migration 026). */
   strategyEnvironment?: "testnet" | "mainnet" | null;
+  /** Grid geometry used for the account-size preflight. */
+  strategyGridConfig?: {
+    gridSize: number;
+    gridRange: number;
+    orderQuantity: number;
+  };
   bot?: BotInstance;
   onStatusChange: () => void;
 }
@@ -187,6 +195,15 @@ const MIN_NOTIONAL_AMOUNT = 10;
 /** Pre-filled size; the operator can change it before every start. */
 const DEFAULT_NOTIONAL_AMOUNT = 1000;
 
+interface GridPreflightSummary {
+  availableFunds: number;
+  cap: number;
+  remainingBudget: number;
+  configuredExposure: number;
+  maxOrderQuantity: number;
+  fits: boolean;
+}
+
 /**
  * AccountSizePicker (C3a)
  *
@@ -207,6 +224,8 @@ const AccountSizePicker: React.FC<{
   symbolCheckPending?: boolean;
   /** 026: the strategy's stored pair (drives the empty-state copy). */
   strategyVenueLabel?: string | null;
+  preflight?: GridPreflightSummary | null;
+  preflightPending?: boolean;
 }> = ({
   accounts,
   isLoading,
@@ -217,6 +236,8 @@ const AccountSizePicker: React.FC<{
   symbolMismatch,
   symbolCheckPending,
   strategyVenueLabel,
+  preflight,
+  preflightPending,
 }) => {
   if (isLoading) {
     return (
@@ -279,6 +300,54 @@ const AccountSizePicker: React.FC<{
         </p>
       )}
 
+      {preflightPending && (
+        <p className="text-xs text-textMuted">Calculating account limits…</p>
+      )}
+      {preflight && (
+        <div
+          className={`rounded-lg border p-3 ${
+            preflight.fits
+              ? "border-green-500/20 bg-green-500/10"
+              : "border-warning/20 bg-warning/10"
+          }`}
+        >
+          <p className="text-xs font-medium text-text">
+            Strategy exposure preflight
+          </p>
+          <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
+            <span className="text-textMuted">Current funds</span>
+            <span className="text-right text-text">
+              ${preflight.availableFunds.toLocaleString()}
+            </span>
+            <span className="text-textMuted">Admission cap</span>
+            <span className="text-right text-text">
+              ${preflight.cap.toLocaleString()}
+            </span>
+            <span className="text-textMuted">Remaining budget</span>
+            <span className="text-right text-text">
+              ${preflight.remainingBudget.toLocaleString()}
+            </span>
+            <span className="text-textMuted">Estimated grid exposure</span>
+            <span className="text-right text-text">
+              ${preflight.configuredExposure.toLocaleString()}
+            </span>
+            <span className="text-textMuted">Maximum order size</span>
+            <span className="text-right text-text">
+              {preflight.maxOrderQuantity.toLocaleString(undefined, {
+                maximumFractionDigits: 6,
+              })}{" "}
+              base units
+            </span>
+          </div>
+          {!preflight.fits && (
+            <p className="mt-2 text-xs text-warning">
+              This grid exceeds the current account budget. Reduce order size to
+              the maximum shown above before starting.
+            </p>
+          )}
+        </div>
+      )}
+
       {/* X2: proactive venue-symbol guidance. Shown only when the venue
           catalog is known and the strategy's symbol isn't on it — the start
           would otherwise fail with the backend's `VenueSymbolError`. */}
@@ -310,6 +379,7 @@ export const BotControls: React.FC<BotControlsProps> = ({
   strategySymbol,
   strategyExchange,
   strategyEnvironment,
+  strategyGridConfig,
   bot,
   onStatusChange,
 }) => {
@@ -377,6 +447,82 @@ export const BotControls: React.FC<BotControlsProps> = ({
     account => account.id === effectiveAccountId
   );
 
+  const admissionPreflightQuery = useQuery({
+    queryKey: ["admission-preflight", effectiveAccountId],
+    queryFn: () => marketApi.getAdmissionPreflight(effectiveAccountId),
+    enabled: !!effectiveAccountId && !!strategyGridConfig && !!strategySymbol,
+    staleTime: 15_000,
+  });
+
+  const preflightPriceQuery = useQuery({
+    queryKey: [
+      "grid-preflight-reference-price",
+      selectedAccount?.exchange ?? null,
+      selectedAccount?.environment ?? null,
+      strategySymbol ?? null,
+    ],
+    enabled: !!selectedAccount && !!strategySymbol && !!strategyGridConfig,
+    staleTime: 15_000,
+    refetchInterval: 30_000,
+    retry: 1,
+    queryFn: async () => {
+      const to = Math.floor(Date.now() / 1000);
+      const response = await marketApi.getTvHistory({
+        symbol: strategySymbol!,
+        resolution: "1",
+        from: to - 10 * 60,
+        to,
+        exchange: selectedAccount!.exchange,
+        environment: selectedAccount!.environment,
+      });
+      const reference = extractFreshGridReferencePrice(response);
+      if (!reference) {
+        throw new Error("A fresh venue reference price is unavailable");
+      }
+      return reference;
+    },
+  });
+
+  const gridPreflight = useMemo(() => {
+    const data = admissionPreflightQuery.data?.data;
+    const reference = preflightPriceQuery.data;
+    if (
+      !strategyGridConfig ||
+      !data ||
+      !reference ||
+      !Number.isFinite(reference.price) ||
+      reference.price <= 0
+    ) {
+      return null;
+    }
+    let unitExposure;
+    try {
+      unitExposure = computeGridExposure(reference.price, reference.price, {
+        gridSize: strategyGridConfig.gridSize,
+        gridRangePercent: strategyGridConfig.gridRange,
+        orderQuantity: 1,
+      });
+    } catch {
+      return null;
+    }
+    const unitNotional = unitExposure.estimatedRestingNotional;
+    if (!Number.isFinite(unitNotional) || unitNotional <= 0) return null;
+    const remainingBudget = Math.max(0, data.remainingBudget);
+    const configuredExposure = unitNotional * strategyGridConfig.orderQuantity;
+    return {
+      availableFunds: data.availableFunds,
+      cap: data.cap,
+      remainingBudget,
+      configuredExposure,
+      maxOrderQuantity: remainingBudget / unitNotional,
+      fits: configuredExposure <= remainingBudget,
+    };
+  }, [
+    admissionPreflightQuery.data,
+    preflightPriceQuery.data,
+    strategyGridConfig,
+  ]);
+
   // Admission is account-scoped, not strategy-scoped: a different strategy's
   // unresolved residual blocks this account too, until explicitly abandoned.
   const unresolvedExposureSession = allBotSessions.find(
@@ -435,7 +581,8 @@ export const BotControls: React.FC<BotControlsProps> = ({
     Number.isFinite(parsedAmount) &&
     parsedAmount >= MIN_NOTIONAL_AMOUNT &&
     !symbolMismatch &&
-    pairMatches;
+    pairMatches &&
+    gridPreflight?.fits !== false;
 
   // Invalidate query cache when mutations succeed
   const invalidateCache = () => {
@@ -614,6 +761,12 @@ export const BotControls: React.FC<BotControlsProps> = ({
             hasStrategyVenue && strategyExchange && strategyEnvironment
               ? `${strategyExchange === "kodiak" ? "Kodiak" : "Lighter"} ${strategyEnvironment}`
               : null
+          }
+          preflight={gridPreflight}
+          preflightPending={
+            !!effectiveAccountId &&
+            !!strategyGridConfig &&
+            (admissionPreflightQuery.isPending || preflightPriceQuery.isPending)
           }
         />
         <ActionButton

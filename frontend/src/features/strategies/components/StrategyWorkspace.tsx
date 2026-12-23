@@ -495,6 +495,15 @@ export const StrategyWorkspace: React.FC<StrategyWorkspaceProps> = ({
         <BotControls
           strategyId={strategy.id}
           strategySymbol={strategyConfig?.config.symbol}
+          strategyGridConfig={
+            strategyConfig?.type === StrategyType.GRID
+              ? {
+                  gridSize: Number(strategyConfig.config.gridSize),
+                  gridRange: Number(strategyConfig.config.gridRange),
+                  orderQuantity: Number(strategyConfig.config.orderQuantity),
+                }
+              : undefined
+          }
           strategyExchange={
             (strategy as unknown as { exchange?: "kodiak" | "lighter" | null })
               .exchange

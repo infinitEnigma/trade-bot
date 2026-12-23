@@ -9,7 +9,7 @@ import {
   accountsApi,
 } from "../../../infrastructure/api";
 import { unwrapRows } from "../../../infrastructure/api/envelope";
-import { Strategy } from "../../../shared/types";
+import { Strategy, StrategyType } from "../../../shared/types";
 import { BarChart3, AlertTriangle } from "lucide-react";
 import { EngineJournalIntegrityNotice } from "../components/EngineJournalIntegrityNotice";
 import { ConfirmDialog } from "../../../shared/components/ui";
@@ -651,6 +651,16 @@ const Strategies: React.FC = React.memo(() => {
                   strategySymbol={
                     getStrategyConfig(startPromptStrategy)?.config.symbol
                   }
+                  strategyGridConfig={(() => {
+                    const config = getStrategyConfig(startPromptStrategy);
+                    return config?.type === StrategyType.GRID
+                      ? {
+                          gridSize: Number(config.config.gridSize),
+                          gridRange: Number(config.config.gridRange),
+                          orderQuantity: Number(config.config.orderQuantity),
+                        }
+                      : undefined;
+                  })()}
                   strategyExchange={
                     (
                       startPromptStrategy as unknown as {

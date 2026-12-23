@@ -231,7 +231,7 @@ export function createSessionCapProvider(): SessionCapProvider {
         capPolicy,
         existingExposure,
       });
-      return { cap, existingExposure };
+      return { cap, existingExposure, availableFunds: totalBalance };
     },
   };
 }

@@ -97,6 +97,8 @@ export { RunNotionalCapExceededError };
 export interface AdmissionSnapshot {
   cap: number;
   existingExposure: number;
+  /** Venue balance basis used to compute the cap (for preflight display). */
+  availableFunds?: number;
 }
 
 export interface SessionCapProvider {

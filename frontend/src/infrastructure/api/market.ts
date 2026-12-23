@@ -54,11 +54,32 @@ export interface AccountPositionRow {
   average_open_price: string;
 }
 
+export interface AdmissionPreflightData {
+  availableFunds: number;
+  cap: number;
+  existingExposure: number;
+  pendingNotional: number;
+  remainingBudget: number;
+}
+
 /**
  * Market data API endpoints
  * Handles market prices, trading data, and TradingView integration with global deduplication
  */
 export const marketApi = {
+  async getAdmissionPreflight(exchangeAccountId: string): Promise<{
+    success: boolean;
+    data?: AdmissionPreflightData;
+    error?: string;
+  }> {
+    const response = await httpClient
+      .getClient()
+      .get("/api/market/admission-preflight", {
+        params: { exchangeAccountId },
+      });
+    return response.data;
+  },
+
   // Market data endpoints
   async getTicker(symbol?: string) {
     const key = symbol ? `market:ticker:${symbol}` : "market:tickers:all";

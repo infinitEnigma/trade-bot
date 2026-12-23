@@ -36,6 +36,8 @@ import { setCredentialGateDeps } from "../interfaces/http/trading/market-cache";
 import { setPortfolioScopeDeps } from "../interfaces/http/trading/market-portfolio.routes";
 import { setBalanceWalletLookup } from "../interfaces/http/wallet/balance";
 import { setHealthDb } from "../interfaces/http/system/health";
+import { createSessionCapProvider } from "../infrastructure/external/exchange-accounts/session-cap.provider";
+import { BotLifecycleRepositoryAdapter } from "../infrastructure/adapters/repositories/bot-lifecycle-repository.adapter";
 import {
   setEngineDbDeps,
   setEngineAccountDeps,
@@ -182,6 +184,8 @@ export class RouteConfig {
    * so market.ts / ws-url / kline-history needed no changes.
    */
   private static wireRouteDeps(): void {
+    const sessionCapProvider = createSessionCapProvider();
+    const lifecycleRepository = new BotLifecycleRepositoryAdapter();
     setCredentialGateDeps({
       listAccounts: userId =>
         exchangeAccountRepositoryAdapter.listAccounts(userId),
@@ -192,6 +196,10 @@ export class RouteConfig {
           userId,
           accountId
         ),
+      getAdmissionSnapshot: (userId, accountId) =>
+        sessionCapProvider.getAdmissionSnapshot(userId, accountId),
+      sumPendingRunNotionalForAccount: accountId =>
+        lifecycleRepository.sumPendingRunNotionalForAccount(accountId),
     });
     setBalanceWalletLookup({
       getOwnedWallet: (userId, walletId) =>

@@ -76,6 +76,8 @@ const lighterBalance = getLighterBalance as jest.Mock;
 const lighterPositions = getLighterPositions as jest.Mock;
 const lighterTrades = getLighterTrades as jest.Mock;
 const lighterPnl = getLighterPnl as jest.Mock;
+const getAdmissionSnapshot = jest.fn();
+const sumPendingRunNotionalForAccount = jest.fn();
 
 function createApp(): Express {
   const app = express();
@@ -89,7 +91,11 @@ describe("market portfolio routes", () => {
     jest.clearAllMocks();
     // Review P3: routes consume the injected port — wire the same mocked
     // adapter method through the setter.
-    setPortfolioScopeDeps({ getAccountWithSecret });
+    setPortfolioScopeDeps({
+      getAccountWithSecret,
+      getAdmissionSnapshot,
+      sumPendingRunNotionalForAccount,
+    });
     getAccountWithSecret.mockImplementation((_userId: string, id: string) => {
       if (id === LIGHTER_ID) {
         return Promise.resolve({
@@ -120,6 +126,12 @@ describe("market portfolio routes", () => {
     lighterPositions.mockResolvedValue({ success: true, data: { rows: [] } });
     lighterTrades.mockResolvedValue({ success: true, data: { rows: [] } });
     lighterPnl.mockResolvedValue({ success: true, data: { points: [] } });
+    getAdmissionSnapshot.mockResolvedValue({
+      availableFunds: 10000,
+      cap: 5000,
+      existingExposure: 200,
+    });
+    sumPendingRunNotionalForAccount.mockResolvedValue(100);
   });
 
   describe("resolveAccountScope", () => {
@@ -312,6 +324,63 @@ describe("market portfolio routes", () => {
         success: false,
         error: "Sidecar unavailable",
       });
+    });
+  });
+
+  describe("GET /api/market/admission-preflight", () => {
+    beforeEach(() => {
+      jest.clearAllMocks();
+      setPortfolioScopeDeps({
+        getAccountWithSecret,
+        getAdmissionSnapshot,
+        sumPendingRunNotionalForAccount,
+      });
+      getAccountWithSecret.mockImplementation((_userId: string, id: string) =>
+        Promise.resolve(
+          id === LIGHTER_ID
+            ? {
+                id: LIGHTER_ID,
+                exchange: "lighter",
+                status: "ACTIVE",
+              }
+            : null
+        )
+      );
+      getAdmissionSnapshot.mockResolvedValue({
+        availableFunds: 10000,
+        cap: 5000,
+        existingExposure: 200,
+      });
+      sumPendingRunNotionalForAccount.mockResolvedValue(100);
+    });
+
+    it("returns current funds, cap, exposure and remaining budget", async () => {
+      const res = await request(createApp()).get(
+        `/api/market/admission-preflight?exchangeAccountId=${LIGHTER_ID}`
+      );
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({
+        success: true,
+        data: {
+          availableFunds: 10000,
+          cap: 5000,
+          existingExposure: 200,
+          pendingNotional: 100,
+          remainingBudget: 4700,
+        },
+      });
+      expect(getAdmissionSnapshot).toHaveBeenCalledWith("u1", LIGHTER_ID);
+      expect(sumPendingRunNotionalForAccount).toHaveBeenCalledWith(LIGHTER_ID);
+    });
+
+    it("requires an explicit exchange account", async () => {
+      const res = await request(createApp()).get(
+        "/api/market/admission-preflight"
+      );
+
+      expect(res.status).toBe(400);
+      expect(res.body.error).toMatch(/exchangeAccountId is required/);
     });
   });
 });

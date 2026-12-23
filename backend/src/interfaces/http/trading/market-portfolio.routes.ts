@@ -13,6 +13,7 @@ import {
   AuthenticatedRequest,
 } from "../../middleware/auth.middleware";
 import { errMessage, fail, ok } from "./market-helpers";
+import type { AdmissionSnapshot } from "../../../core/bots/bot-lifecycle.service";
 
 export const portfolioRoutes = Router();
 
@@ -27,6 +28,11 @@ export interface PortfolioScopeDeps {
     userId: string,
     accountId: string
   ): Promise<ExchangeAccountWithSecret | null>;
+  getAdmissionSnapshot?(
+    userId: string,
+    accountId: string
+  ): Promise<AdmissionSnapshot>;
+  sumPendingRunNotionalForAccount?(accountId: string): Promise<number>;
 }
 
 let depsImpl: PortfolioScopeDeps | undefined;
@@ -143,6 +149,80 @@ portfolioRoutes.get(
         exchangeAccountId: req.query.exchangeAccountId,
         error: errMessage(err),
       });
+    }
+  }
+);
+
+portfolioRoutes.get(
+  "/admission-preflight",
+  authMiddleware,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const userId = req.user?.userId;
+      if (!userId) {
+        return res.status(401).json({
+          success: false,
+          error: "Authentication required",
+        });
+      }
+      if (
+        typeof req.query.exchangeAccountId !== "string" ||
+        req.query.exchangeAccountId.trim() === ""
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "exchangeAccountId is required",
+        });
+      }
+      const scope = await resolveAccountScope(
+        userId,
+        req.query.exchangeAccountId
+      );
+      if (!scope.ok) {
+        return res
+          .status(scope.status)
+          .json({ success: false, error: scope.error });
+      }
+      const accountId = scope.exchangeAccountId;
+      if (!accountId) {
+        return res.status(400).json({
+          success: false,
+          error: "exchangeAccountId is required",
+        });
+      }
+      const routeDeps = deps();
+      if (
+        !routeDeps.getAdmissionSnapshot ||
+        !routeDeps.sumPendingRunNotionalForAccount
+      ) {
+        throw new Error("Admission preflight deps not wired");
+      }
+      const [snapshot, pendingNotional] = await Promise.all([
+        routeDeps.getAdmissionSnapshot(userId, accountId),
+        routeDeps.sumPendingRunNotionalForAccount(accountId),
+      ]);
+      const remainingBudget = Math.max(
+        0,
+        snapshot.cap - snapshot.existingExposure - pendingNotional
+      );
+      ok(res, {
+        availableFunds: snapshot.availableFunds ?? snapshot.cap,
+        cap: snapshot.cap,
+        existingExposure: snapshot.existingExposure,
+        pendingNotional,
+        remainingBudget,
+      });
+    } catch (err: unknown) {
+      fail(
+        res,
+        "admission_preflight",
+        "Failed to compute admission preflight",
+        {
+          userId: req.user?.userId,
+          exchangeAccountId: req.query.exchangeAccountId,
+          error: errMessage(err),
+        }
+      );
     }
   }
 );

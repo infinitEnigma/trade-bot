@@ -114,7 +114,11 @@ describe("SessionCapProvider (F1)", () => {
       "acc-1"
     );
 
-    expect(snapshot).toEqual({ cap: 10000, existingExposure: 0 });
+    expect(snapshot).toEqual({
+      cap: 10000,
+      existingExposure: 0,
+      availableFunds: 1000,
+    });
     expect(kodiakBalance).toHaveBeenCalledWith("u1", "acc-1");
     expect(kodiakPositions).toHaveBeenCalledWith("u1", "acc-1");
   });
@@ -128,7 +132,11 @@ describe("SessionCapProvider (F1)", () => {
       "acc-1"
     );
 
-    expect(snapshot).toEqual({ cap: 250, existingExposure: 0 });
+    expect(snapshot).toEqual({
+      cap: 250,
+      existingExposure: 0,
+      availableFunds: 500,
+    });
     expect(lighterAdmissionState).toHaveBeenCalledWith("u1", "acc-1");
   });
 
@@ -153,7 +161,11 @@ describe("SessionCapProvider (F1)", () => {
     );
 
     // Cap 10,000; open positions eat 2,000 of headroom.
-    expect(snapshot).toEqual({ cap: 10000, existingExposure: 2000 });
+    expect(snapshot).toEqual({
+      cap: 10000,
+      existingExposure: 2000,
+      availableFunds: 1000,
+    });
   });
 
   it("lighter: existingExposure = Σ |position_qty × mark_price|", async () => {
@@ -168,7 +180,11 @@ describe("SessionCapProvider (F1)", () => {
       "acc-1"
     );
 
-    expect(snapshot).toEqual({ cap: 250, existingExposure: 200 });
+    expect(snapshot).toEqual({
+      cap: 250,
+      existingExposure: 200,
+      availableFunds: 500,
+    });
   });
 
   it("fails closed on an unsupported venue", async () => {
