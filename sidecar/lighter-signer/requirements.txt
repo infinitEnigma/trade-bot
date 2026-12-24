@@ -1,9 +1,10 @@
 # Lighter signer sidecar dependencies (Python 3.11+)
 fastapi>=0.115.0
 uvicorn[standard]>=0.32.0
-# 1.3.2's native CheckClient compares an ECDSA address to the registered
-# compressed public key, so credential verification rejects valid keys.
-lighter-sdk==1.3.1
+# Testnet's current ECDSA API keys store an Ethereum address as public_key.
+# 1.3.2's native CheckClient accepts that format; 1.3.1 compares a compressed
+# public key and rejects valid address-format keys.
+lighter-sdk==1.3.2
 pydantic>=2.9.0
 pytest>=8.3.0
 pytest-asyncio>=0.24.0
