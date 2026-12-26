@@ -26,7 +26,7 @@
     "@socket.io/redis-streams-adapter": "^0.3.0",
     "@trade-bot/shared": "file:../shared",
     "@types/csrf": "^1.3.2",
-    "axios": "^1.22.0",
+    "axios": "^1.23.0",
     "bcryptjs": "^3.0.3",
     "bs58": "^6.0.0",
     "cookie-parser": "^1.4.7",
